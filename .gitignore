@@ -1,0 +1,5 @@
+/target
+/captures
+*.diff.png
+*.new.png
+*.old.png
