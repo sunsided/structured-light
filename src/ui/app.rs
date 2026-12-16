@@ -4,6 +4,7 @@ use eframe::egui::{
     Align, CentralPanel, Color32, CursorIcon, Frame, Layout, Margin, Panel, RichText, Sense, Ui,
     Vec2, ViewportCommand, vec2,
 };
+use eframe::egui_wgpu::RenderState;
 use egui_phosphor::regular as icon;
 
 use super::{
@@ -104,14 +105,18 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Starts with the connected devices. `outputs` provides the desktop's monitor indices.
+    /// Starts with the connected devices. `outputs` provides the desktop's monitor indices and
+    /// `gpu` enables the 3D view.
     #[must_use]
-    pub fn connected(outputs: Outputs) -> Self {
+    pub fn connected(outputs: Outputs, gpu: Option<RenderState>) -> Self {
         if let Err(error) = controls::recover() {
             log::warn!("cannot restore the camera settings of the last session: {error}");
         }
 
         let mut app = Self::default();
+        if let Some(gpu) = gpu {
+            app.results.enable_3d(gpu);
+        }
         app.setup.outputs = outputs;
         app.setup.rescan();
         app.capture.load();

@@ -57,6 +57,17 @@ pub fn caption(ui: &mut Ui, text: &str) {
     );
 }
 
+/// One option of a row of exclusive choices; returns whether it was clicked.
+pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> bool {
+    let colour = if selected {
+        theme::ACCENT
+    } else {
+        theme::MUTED
+    };
+    ui.selectable_label(selected, RichText::new(label).color(colour))
+        .clicked()
+}
+
 /// Puts a label above a control and names the control after it for screen readers.
 pub fn labelled(ui: &mut Ui, label: &str, control: impl Widget) {
     let label = ui.label(label);

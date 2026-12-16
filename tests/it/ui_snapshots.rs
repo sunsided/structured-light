@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use eframe::egui::{Event, Modifiers, PointerButton, pos2};
 use egui_kittest::{Harness, SnapshotResults};
 use structured_light::{
     capture::{
@@ -15,12 +16,15 @@ use structured_light::{
 };
 
 /// Draws `app` in a window of the minimum size.
-fn harness(app: App) -> Harness<'static, App> {
+fn harness(mut app: App) -> Harness<'static, App> {
     Harness::builder()
         .with_size(MIN_SIZE)
         .wgpu()
         .build_eframe(|creation| {
             theme::install(&creation.egui_ctx);
+            if let Some(gpu) = creation.wgpu_render_state.clone() {
+                app.results.enable_3d(gpu);
+            }
             app
         })
 }
@@ -53,7 +57,7 @@ fn error_state() {
     harness.snapshot("error_results");
 }
 
-/// A solved capture fills the Results screen with maps and figures.
+/// A solved capture appears in 3D, as maps and with its figures.
 #[test]
 fn solved_state() {
     let mut app = App::default();
@@ -73,7 +77,11 @@ fn solved_state() {
         harness.step();
     }
     harness.run();
+    harness.snapshot("solved_3d");
+    assert_drag_turns_view(&mut harness);
 
+    harness.state_mut().results.show_normals();
+    harness.run();
     harness.snapshot("solved_results");
 }
 
@@ -109,4 +117,35 @@ fn live_setup() {
     harness.run();
 
     harness.snapshot("live_setup");
+}
+
+/// Drags across the 3D view and checks that the picture changes.
+fn assert_drag_turns_view(harness: &mut Harness<'_, App>) {
+    let (from, to) = (pos2(500.0, 400.0), pos2(650.0, 400.0));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let before = harness.render().expect("rendering works");
+
+    for event in [
+        Event::PointerMoved(from),
+        button(from, true),
+        Event::PointerMoved(to),
+        button(to, false),
+        Event::PointerGone,
+    ] {
+        harness.event(event);
+        harness.step();
+    }
+    harness.run();
+
+    let after = harness.render().expect("rendering works");
+    let changed = before
+        .enumerate_pixels()
+        .filter(|(x, y, pixel)| *pixel != after.get_pixel(*x, *y))
+        .count();
+    assert!(changed > 10_000, "only {changed} pixels changed");
 }

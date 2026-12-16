@@ -6,6 +6,7 @@
 pub mod app;
 pub mod capture;
 pub mod log_view;
+pub mod mesh_view;
 pub mod pattern_window;
 pub mod results;
 pub mod setup;
@@ -57,7 +58,10 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(|creation| {
             theme::install(&creation.egui_ctx);
-            Ok(Box::new(app::App::connected(shared)))
+            Ok(Box::new(app::App::connected(
+                shared,
+                creation.wgpu_render_state.clone(),
+            )))
         }),
         &events,
     );

@@ -6,9 +6,11 @@ use eframe::egui::{
     Color32, ColorImage, Context, Margin, Panel, Rect, RichText, Slider, TextureHandle,
     TextureOptions, Ui, pos2, vec2,
 };
+use eframe::egui_wgpu::RenderState;
 use egui_phosphor::regular as icon;
 
 use super::{
+    mesh_view::{MeshView, Shading},
     theme,
     viewer::Viewer,
     widgets,
@@ -17,7 +19,7 @@ use super::{
 use crate::{
     capture::Set,
     error::{Error, Result},
-    export,
+    export::{self, Mesh},
     num::{float, index, level8, single},
     photometric::{self, Reconstruction, Settings},
     raster::Raster,
@@ -65,6 +67,15 @@ impl Map {
     }
 }
 
+/// What the main area shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// The surface in 3D.
+    Solid,
+    /// One of its maps.
+    Flat(Map),
+}
+
 /// A capture with its reconstruction, ready to be drawn.
 struct Solved {
     /// Where the capture came from.
@@ -73,6 +84,8 @@ struct Solved {
     set: Arc<Set>,
     /// The result.
     surface: Arc<Reconstruction>,
+    /// The surface as triangles.
+    mesh: Mesh,
     /// Summary numbers for the inspector.
     summary: Summary,
     /// One texture per entry of [`Map::ALL`].
@@ -114,7 +127,9 @@ pub struct Results {
     /// Solver settings for the next run.
     settings: Settings,
     /// The selected tab.
-    map: Map,
+    view: View,
+    /// The 3D view, if graphics hardware is available.
+    solid: Option<MeshView>,
 }
 
 impl Default for Results {
@@ -125,12 +140,23 @@ impl Default for Results {
             failure: None,
             exported: None,
             settings: Settings::default(),
-            map: Map::Normals,
+            view: View::Solid,
+            solid: None,
         }
     }
 }
 
 impl Results {
+    /// Enables the 3D view.
+    pub fn enable_3d(&mut self, gpu: RenderState) {
+        self.solid = Some(MeshView::new(gpu));
+    }
+
+    /// Shows the surface normals instead of the 3D view.
+    pub fn show_normals(&mut self) {
+        self.view = View::Flat(Map::Normals);
+    }
+
     /// Whether work is running in the background.
     #[must_use]
     pub fn is_busy(&self) -> bool {
@@ -221,6 +247,9 @@ impl Results {
                     solved.summary.pixels,
                     solved.summary.residual * 100.0
                 );
+                if let Some(solid) = &mut self.solid {
+                    solid.load(&solved.mesh);
+                }
                 self.solved = Some(solved);
             }
             Ok(Outcome::Exported(folder)) => {
@@ -292,20 +321,19 @@ impl Results {
             .show(ui, |ui| self.show_inspector(ui));
 
         ui.horizontal(|ui| {
-            for map in Map::ALL {
-                let text = RichText::new(map.label()).color(if map == self.map {
-                    theme::ACCENT
-                } else {
-                    theme::MUTED
-                });
-                if ui.selectable_label(map == self.map, text).clicked() {
-                    self.map = map;
+            let maps = Map::ALL.map(|map| (View::Flat(map), map.label()));
+            for (view, label) in [(View::Solid, "3D")].into_iter().chain(maps) {
+                if widgets::tab(ui, label, view == self.view) {
+                    self.view = view;
                 }
             }
         });
 
         if let Some(solved) = &mut self.solved {
-            solved.show_map(ui, self.map);
+            match self.view {
+                View::Solid => show_solid(ui, self.solid.as_mut()),
+                View::Flat(map) => solved.show_map(ui, map),
+            }
         }
     }
 
@@ -430,6 +458,32 @@ impl Summary {
     }
 }
 
+/// Draws the 3D view with its options below it.
+fn show_solid(ui: &mut Ui, solid: Option<&mut MeshView>) {
+    /// Space for the options.
+    const FOOTER: f32 = 44.0;
+
+    let Some(solid) = solid else {
+        ui.label(RichText::new("The 3D view needs graphics hardware.").color(theme::WARNING));
+        return;
+    };
+
+    let space = ui.available_size() - vec2(0.0, FOOTER);
+    ui.allocate_ui(space, |ui| solid.show(ui));
+    ui.horizontal(|ui| {
+        for (shading, label) in Shading::ALL {
+            if widgets::tab(ui, label, shading == solid.shading) {
+                solid.shading = shading;
+            }
+        }
+        if ui.button(format!("{}  Reset", icon::HOUSE)).clicked() {
+            solid.reset();
+        }
+        let hint = "Drag to turn, Shift-drag to move, scroll to zoom";
+        ui.label(RichText::new(hint).small().color(theme::MUTED));
+    });
+}
+
 /// Lets the user choose a folder. Blocks, so it must not run on the UI thread.
 fn pick_folder(title: &str) -> Result<PathBuf> {
     rfd::FileDialog::new()
@@ -450,6 +504,7 @@ fn solve(name: String, set: Arc<Set>, settings: Settings, handle: &Handle) -> Re
         name,
         set,
         viewer: Viewer::new(summary.bounds),
+        mesh: Mesh::new(&surface),
         surface: Arc::new(surface),
         summary,
         textures,
