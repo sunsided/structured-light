@@ -69,5 +69,9 @@ The tests run without hardware: a simulator renders the curved screen, lens dist
 response, limited-range 8-bit output, noise, latency and stale frames. UI snapshots live in
 `tests/snapshots`; refresh them with `UPDATE_SNAPSHOTS=1 cargo test`.
 
+## License
+
+Licensed under the [European Union Public Licence v1.2](LICENSE) (EUPL-1.2).
+
 The bundled Inter font is licensed under the SIL Open Font License, see
 `assets/fonts/Inter-LICENSE.txt`.
