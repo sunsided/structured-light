@@ -1,5 +1,7 @@
 //! Chooses camera and monitor, shows the live image and measures exposure and timing.
 
+mod calibration;
+
 use std::sync::{Arc, atomic::Ordering};
 
 use eframe::egui::{
@@ -14,6 +16,7 @@ use super::{
     worker::{Handle, Job},
 };
 use crate::{
+    calibrate::Calibration,
     capture::{
         Set,
         camera::{self, Camera, EXPOSURES, Frame},
@@ -41,6 +44,8 @@ enum Measured {
     Checked(Checked),
     /// An object was captured, which includes the check.
     Captured(Checked, Box<Set>),
+    /// The camera was calibrated; the result is already stored.
+    Calibrated(Box<Calibration>),
 }
 
 /// What the setup check found out.
@@ -74,6 +79,8 @@ struct Check {
     display: Arc<Display>,
     /// Index of the monitor with the pattern window.
     output: usize,
+    /// Name of that monitor.
+    monitor: String,
 }
 
 /// State of the Setup screen.
@@ -91,6 +98,8 @@ pub struct Setup {
     radius: Option<f64>,
     /// The running camera.
     camera: Option<Arc<Camera>>,
+    /// Calibration of the running camera.
+    calibration: Calibration,
     /// The newest image.
     preview: Option<Preview>,
     /// The running check.
@@ -125,8 +134,11 @@ impl Setup {
     /// Index of a monitor that does not show patterns, for the control window to hide on.
     #[must_use]
     pub fn other_output(&self) -> Option<usize> {
-        let used = self.monitors.get(self.monitor)?;
-        self.outputs.position(|name| name != used.name)
+        let used = match &self.check {
+            Some(check) => &check.monitor,
+            None => &self.monitors.get(self.monitor)?.name,
+        };
+        self.outputs.position(|name| name != used)
     }
 
     /// Stops a running measurement.
@@ -142,22 +154,7 @@ impl Setup {
         if let Some(outcome) = self.check.as_ref().and_then(|check| check.job.poll()) {
             self.check = None;
             match outcome {
-                Ok(measured) => {
-                    let checked = match measured {
-                        Measured::Checked(checked) => checked,
-                        Measured::Captured(checked, set) => {
-                            self.captured = Some(*set);
-                            checked
-                        }
-                    };
-                    log::info!(
-                        "exposure {}, settle time {} ms, spread {} ms",
-                        describe(checked.exposure),
-                        checked.timing.settle().as_millis(),
-                        checked.timing.spread().as_millis()
-                    );
-                    self.checked = Some(checked);
-                }
+                Ok(measured) => self.take_over(measured),
                 Err(Error::Cancelled) => log::info!("measurement cancelled"),
                 Err(error) => {
                     log::error!("{error}");
@@ -180,9 +177,34 @@ impl Setup {
         }
     }
 
+    /// Keeps the results of a finished measurement.
+    fn take_over(&mut self, measured: Measured) {
+        let checked = match measured {
+            Measured::Checked(checked) => checked,
+            Measured::Captured(checked, set) => {
+                self.captured = Some(*set);
+                checked
+            }
+            Measured::Calibrated(calibration) => {
+                log::info!("calibration stored");
+                self.calibration = *calibration;
+                return;
+            }
+        };
+
+        log::info!(
+            "exposure {}, settle time {} ms, spread {} ms",
+            describe(checked.exposure),
+            checked.timing.settle().as_millis(),
+            checked.timing.spread().as_millis()
+        );
+        self.checked = Some(checked);
+    }
+
     /// Starts a camera, replacing the running one.
     fn open(&mut self, context: &Context, info: camera::Info) {
         self.close();
+        self.calibration = Calibration::load(&info.bus);
         let wake = context.clone();
         self.camera = Some(Arc::new(Camera::start(info, move || {
             wake.request_repaint();
@@ -194,6 +216,7 @@ impl Setup {
         self.camera = None;
         self.preview = None;
         self.checked = None;
+        self.calibration = Calibration::default();
         self.failure = None;
     }
 
@@ -224,10 +247,11 @@ impl Setup {
         let screen = monitor.screen(self.radius.unwrap_or(DEFAULT_RADIUS));
         let timing = self.checked.as_ref().map(|checked| checked.timing.clone());
         let grid = plan.mode.grid();
+        let calibration = self.calibration.clone();
 
         self.measure(context, "Capturing", grid, move |rig, handle| {
             let checked = check(rig, grid, timing, handle)?;
-            let info = plan.info(screen);
+            let info = plan.info(screen, &calibration, rig.camera.settings().focus);
             let images = rig::capture_sequence(
                 rig,
                 &info.patterns,
@@ -242,7 +266,7 @@ impl Setup {
         });
     }
 
-    /// Opens the pattern window and runs `work` with the real monitor and camera.
+    /// Opens the pattern window on the chosen monitor and runs `work` with it and the camera.
     fn measure(
         &mut self,
         context: &Context,
@@ -250,7 +274,21 @@ impl Setup {
         grid: Grid,
         work: impl FnOnce(&mut Hardware, &Handle) -> Result<Measured> + Send + 'static,
     ) {
-        let (Some(camera), Some(monitor)) = (&self.camera, self.monitors.get(self.monitor)) else {
+        self.measure_on(context, title, self.monitor, grid, true, work);
+    }
+
+    /// Opens the pattern window on the monitor at position `index` of `monitors` and runs `work`
+    /// with it and the camera. With `exact`, patterns count only at the monitor's native size.
+    fn measure_on(
+        &mut self,
+        context: &Context,
+        title: &'static str,
+        index: usize,
+        grid: Grid,
+        exact: bool,
+        work: impl FnOnce(&mut Hardware, &Handle) -> Result<Measured> + Send + 'static,
+    ) {
+        let (Some(camera), Some(monitor)) = (&self.camera, self.monitors.get(index)) else {
             return;
         };
         let Some(output) = self.outputs.position(|name| name == monitor.name) else {
@@ -258,7 +296,7 @@ impl Setup {
             return;
         };
 
-        let display = pattern_window::display(context, monitor, grid);
+        let display = pattern_window::display(context, monitor, grid, exact);
         let (camera, remote) = (Arc::clone(camera), Arc::clone(&display));
         let job = Job::spawn(context, title, move |handle| {
             let mut rig = Hardware {
@@ -275,6 +313,7 @@ impl Setup {
             job,
             display,
             output,
+            monitor: monitor.name.clone(),
         });
     }
 

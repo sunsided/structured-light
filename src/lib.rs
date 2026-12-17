@@ -11,6 +11,7 @@
 //!     M --> U[ui]
 //! ```
 
+pub mod calibrate;
 pub mod capture;
 pub mod error;
 pub mod export;

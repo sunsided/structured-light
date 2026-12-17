@@ -178,7 +178,7 @@ fn samples(set: &Set) -> Result<Samples> {
         .enumerate()
         .filter_map(|(image, pattern)| match pattern {
             Pattern::Cell(cell) => Some((image, *cell)),
-            Pattern::Black | Pattern::White => None,
+            _ => None,
         })
         .collect();
 

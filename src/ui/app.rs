@@ -8,12 +8,13 @@ use eframe::egui_wgpu::RenderState;
 use egui_phosphor::regular as icon;
 
 use super::{
+    calibrate,
     capture::Capture,
     log_view,
     pattern_window::{Outputs, wants_abort},
     results::Results,
     setup::Setup,
-    theme, widgets,
+    theme,
 };
 use crate::capture::controls;
 
@@ -234,23 +235,8 @@ impl App {
                     self.screen = Screen::Setup;
                 }
             }
-            Screen::Calibrate => self.show_unavailable(ui),
+            Screen::Calibrate => calibrate::show(ui, &mut self.setup),
         }
-    }
-
-    /// Stands in for screens that do not exist yet.
-    fn show_unavailable(&mut self, ui: &mut Ui) {
-        widgets::empty_state(
-            ui,
-            self.screen.icon(),
-            "Not available yet",
-            "Until then, simulated captures exercise the same solver.",
-            |ui| {
-                if widgets::primary_button(ui, icon::CUBE, "Go to Results").clicked() {
-                    self.screen = Screen::Results;
-                }
-            },
-        );
     }
 }
 

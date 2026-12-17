@@ -76,6 +76,15 @@ pub enum Pattern {
     White,
     /// One cell of the capture's [`Grid`] lit, the rest dark.
     Cell(usize),
+    /// Vertical stripes that light `step` sixteenths of the screen, to measure the camera's
+    /// response.
+    Stripes(u8),
+    /// The left half of the screen lit.
+    LeftHalf,
+    /// The right half of the screen lit.
+    RightHalf,
+    /// A checkerboard to calibrate the lens with, see [`crate::calibrate::lens::layout`].
+    Board,
 }
 
 /// The photometric stereo sequence: every cell once, between two black references.

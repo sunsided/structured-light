@@ -30,14 +30,17 @@ struct State {
     confirmed: Option<(u64, Instant)>,
     /// Size of the window in physical pixels when it was last drawn.
     surface: (usize, usize),
+    /// Text shown below [`Pattern::Board`].
+    caption: String,
 }
 
 /// The meeting point of measuring and drawing.
 pub struct Display {
     /// Division of the screen that [`Pattern::Cell`] refers to.
     grid: Grid,
-    /// Native resolution of the monitor, which the window must cover exactly.
-    native: (usize, usize),
+    /// Native resolution of the monitor, which the window must cover exactly; `None` accepts
+    /// any size, for patterns whose pixels do not matter.
+    native: Option<(usize, usize)>,
     /// The requested and confirmed patterns.
     state: Mutex<State>,
     /// Signalled when a pattern is confirmed.
@@ -51,7 +54,7 @@ impl Display {
     ///
     /// `wake` is called whenever there is something new to draw.
     pub fn new(
-        native: (usize, usize),
+        native: Option<(usize, usize)>,
         grid: Grid,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
@@ -113,7 +116,7 @@ impl Display {
 
     /// Describes why a pattern was not confirmed.
     fn explain(&self, surface: (usize, usize)) -> Error {
-        let (width, height) = self.native;
+        let (width, height) = self.native.unwrap_or_default();
 
         Error::Monitor(match surface {
             (0, 0) => "the pattern window did not open".to_owned(),
@@ -128,6 +131,18 @@ impl Display {
     #[must_use]
     pub fn grid(&self) -> Grid {
         self.grid
+    }
+
+    /// Replaces the text below the board and has it drawn.
+    pub fn set_caption(&self, caption: &str) {
+        caption.clone_into(&mut self.lock().caption);
+        (self.wake)();
+    }
+
+    /// The text below the board.
+    #[must_use]
+    pub fn caption(&self) -> String {
+        self.lock().caption.clone()
     }
 
     /// The pattern to draw and its request number.
@@ -145,7 +160,7 @@ impl Display {
         state.surface = surface;
 
         let is_new = state.confirmed.is_none_or(|(known, _)| known < request);
-        if surface == self.native && is_new {
+        if self.native.is_none_or(|native| native == surface) && is_new {
             state.confirmed = Some((request, Instant::now()));
             self.changed.notify_all();
         }
@@ -161,7 +176,7 @@ mod tests {
     /// A pattern counts only once the window has the native size.
     #[test]
     fn confirms_native_size_only() {
-        let display = Arc::new(Display::new((20, 10), Grid::DEFAULT, || {}));
+        let display = Arc::new(Display::new(Some((20, 10)), Grid::DEFAULT, || {}));
         let drawing = Arc::clone(&display);
         let drawer = std::thread::spawn(move || {
             while drawing.wanted().1 == 0 {
@@ -182,7 +197,7 @@ mod tests {
     /// Waiting ends when the user cancels.
     #[test]
     fn show_can_be_cancelled() {
-        let display = Display::new((1, 1), Grid::DEFAULT, || {});
+        let display = Display::new(Some((1, 1)), Grid::DEFAULT, || {});
 
         assert!(matches!(
             display.show(Pattern::Black, &AtomicBool::new(true)),

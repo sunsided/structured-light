@@ -4,6 +4,7 @@
 //! through a channel.
 
 pub mod app;
+pub mod calibrate;
 pub mod capture;
 pub mod log_view;
 pub mod mesh_view;

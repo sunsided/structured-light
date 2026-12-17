@@ -7,6 +7,7 @@ use egui_phosphor::regular as icon;
 
 use super::{setup::Setup, theme, widgets};
 use crate::{
+    geometry::Intrinsics,
     num::float,
     project::{Mode, Plan},
 };
@@ -36,7 +37,8 @@ impl Capture {
             .show(ui, |ui| {
                 ui.columns(2, |columns| {
                     self.show_subject(&mut columns[0]);
-                    self.show_mount(&mut columns[1]);
+                    let calibrated = setup.calibration().camera(setup.focus());
+                    self.show_mount(&mut columns[1], calibrated);
                 });
                 ui.add_space(8.0);
                 self.show_action(ui, setup)
@@ -69,14 +71,15 @@ impl Capture {
         });
     }
 
-    /// Draws the form for the camera's placement.
-    fn show_mount(&mut self, ui: &mut Ui) {
+    /// Draws the form for the camera's placement. The field of view is asked for only without a
+    /// `calibrated` lens.
+    fn show_mount(&mut self, ui: &mut Ui, calibrated: Option<Intrinsics>) {
         let mount = &mut self.plan.mount;
 
         widgets::card(ui, |ui| {
             widgets::caption(ui, "CAMERA PLACEMENT");
             ui.label(RichText::new("Measured while facing the monitor.").color(theme::MUTED));
-            let fields: [(_, _, RangeInclusive<f64>, _); 5] = [
+            let fields: [(_, _, RangeInclusive<f64>, _); 4] = [
                 (
                     "Lens above screen centre",
                     " mm",
@@ -96,15 +99,23 @@ impl Capture {
                     &mut mount.front,
                 ),
                 ("Downward tilt", "°", -45.0..=60.0, &mut mount.tilt),
-                (
-                    "Horizontal field of view",
-                    "°",
-                    30.0..=120.0,
-                    &mut mount.field_of_view,
-                ),
             ];
             for (label, unit, range, value) in fields {
                 number(ui, label, unit, range, value);
+            }
+
+            let field_of_view = "Horizontal field of view";
+            if let Some(camera) = calibrated {
+                let degrees = 2.0 * (float(camera.width) / 2.0 / camera.fx).atan().to_degrees();
+                widgets::readout(ui, field_of_view, &format!("{degrees:.1}° calibrated"));
+            } else {
+                number(
+                    ui,
+                    field_of_view,
+                    "°",
+                    30.0..=120.0,
+                    &mut mount.field_of_view,
+                );
             }
         });
     }

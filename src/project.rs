@@ -8,6 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    calibrate::Calibration,
     capture::{
         Info,
         camera::{HEIGHT, WIDTH},
@@ -17,7 +18,6 @@ use crate::{
     geometry::{Intrinsics, Pose, Screen, Vec3},
     light::Lighting,
     pattern::{Grid, photometric_sequence},
-    radiometry::Response,
 };
 
 /// Trade-off between accuracy and speed.
@@ -107,14 +107,19 @@ impl Default for Plan {
 impl Plan {
     /// Describes the capture for the solver, with nominal values for all that is not calibrated.
     #[must_use]
-    pub fn info(&self, screen: Screen) -> Info {
+    ///
+    /// A calibrated lens is used if it was measured at the camera's current `focus`.
+    pub fn info(&self, screen: Screen, calibration: &Calibration, focus: Option<i64>) -> Info {
         let grid = self.mode.grid();
+        let camera = calibration
+            .camera(focus)
+            .unwrap_or_else(|| Intrinsics::nominal(WIDTH, HEIGHT, self.mount.field_of_view));
 
         Info {
             seed_distance: self.distance,
             patterns: photometric_sequence(grid),
-            camera: Intrinsics::nominal(WIDTH, HEIGHT, self.mount.field_of_view),
-            response: Response::nominal(),
+            camera,
+            response: calibration.response(),
             lighting: Lighting::uniform(screen, self.mount.pose(), grid),
         }
     }
@@ -146,8 +151,12 @@ impl Plan {
 /// File name of the remembered plan.
 const PLAN: &str = "plan.toml";
 
-/// Folder for plan and captures, created if needed.
-fn folder() -> Result<PathBuf> {
+/// Folder for plan, calibrations and captures, created if needed.
+///
+/// # Errors
+///
+/// Returns [`Error::Io`] if it cannot be created.
+pub fn folder() -> Result<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME").map_or_else(
         || Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".local/share"),
         PathBuf::from,

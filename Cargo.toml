@@ -18,6 +18,7 @@ toml = "1.2.3"
 v4l = "0.14.0"
 rfd = "0.18.0"
 winit = "0.30.13"
+calib-targets-chessboard = "0.18.0"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe", "snapshot", "wgpu"] }

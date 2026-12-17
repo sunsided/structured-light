@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use super::theme;
 use crate::{
+    calibrate::{lens, response::STEPS},
     capture::{display::Display, monitor::Monitor},
     num::{float, index, single},
     pattern::{Area, Grid, Pattern},
@@ -45,9 +46,11 @@ fn viewport() -> ViewportId {
 
 /// Creates the connection through which a measuring thread controls the pattern window.
 #[must_use]
-pub fn display(context: &Context, monitor: &Monitor, grid: Grid) -> Arc<Display> {
+///
+/// With `exact`, patterns count only once the window covers the monitor pixel by pixel.
+pub fn display(context: &Context, monitor: &Monitor, grid: Grid, exact: bool) -> Arc<Display> {
     let context = context.clone();
-    let native = (monitor.width_px, monitor.height_px);
+    let native = exact.then_some((monitor.width_px, monitor.height_px));
 
     Arc::new(Display::new(native, grid, move || {
         context.request_repaint_of(viewport());
@@ -73,7 +76,8 @@ pub fn show(
 
         let (pattern, request) = display.wanted();
         let window = ui.ctx().content_rect();
-        paint(ui.painter(), window, pattern, display.grid());
+        let scale = ui.ctx().pixels_per_point();
+        paint(ui.painter(), window, scale, pattern, &display);
 
         let physical = window.size() * ui.ctx().pixels_per_point();
         let pixels = |length: f32| index(f64::from(length.round()));
@@ -100,20 +104,86 @@ fn builder(output: usize) -> ViewportBuilder {
         .with_monitor(output)
 }
 
-/// Draws a pattern over the whole window.
-fn paint(painter: &Painter, window: Rect, pattern: Option<Pattern>, grid: Grid) {
+/// Draws a pattern over the whole window; `scale` is the number of pixels per point.
+fn paint(painter: &Painter, window: Rect, scale: f32, pattern: Option<Pattern>, display: &Display) {
     painter.rect_filled(window, 0.0, Color32::BLACK);
+    let lit = |area: Area| {
+        painter.rect_filled(place(window, area), 0.0, Color32::WHITE);
+    };
+    let half = |left| Area {
+        left,
+        top: 0.0,
+        width: 0.5,
+        height: 1.0,
+    };
 
     match pattern {
         None | Some(Pattern::Black) => {}
-        Some(Pattern::White) => {
-            painter.rect_filled(window, 0.0, Color32::WHITE);
+        Some(Pattern::White) => lit(Area {
+            width: 1.0,
+            ..half(0.0)
+        }),
+        Some(Pattern::Cell(cell)) => lit(display.grid().area(cell)),
+        Some(Pattern::LeftHalf) => lit(half(0.0)),
+        Some(Pattern::RightHalf) => lit(half(0.5)),
+        Some(Pattern::Stripes(step)) => {
+            for area in stripes(f64::from(window.width() * scale), step) {
+                lit(area);
+            }
         }
-        Some(Pattern::Cell(cell)) => {
-            let area = place(window, grid.area(cell));
-            painter.rect_filled(area, 0.0, Color32::WHITE);
+        Some(Pattern::Board) => paint_board(painter, window, &display.caption()),
+    }
+}
+
+/// Lit stripes that cover `step` sixteenths of a screen `width` pixels wide.
+///
+/// Stripes repeat every 64 pixels, so that the few pixels at their edges, which a panel may draw
+/// slightly differently, add up to a negligible share.
+fn stripes(width: f64, step: u8) -> impl Iterator<Item = Area> {
+    /// Repeat of the stripes in pixels.
+    const PERIOD: f64 = 64.0;
+
+    let periods = (width / PERIOD).round().max(1.0);
+    let lit = f64::from(step) / f64::from(STEPS);
+
+    (0..index(periods)).map(move |period| Area {
+        left: float(period) / periods,
+        top: 0.0,
+        width: lit / periods,
+        height: 1.0,
+    })
+}
+
+/// Draws the calibration board on white, with `caption` below it.
+fn paint_board(painter: &Painter, window: Rect, caption: &str) {
+    painter.rect_filled(window, 0.0, Color32::WHITE);
+    let layout = lens::layout(f64::from(window.width()), f64::from(window.height()));
+    let at = |column: usize, row: usize| {
+        window.min
+            + vec2(
+                single(float(column).mul_add(layout.square, layout.left)),
+                single(float(row).mul_add(layout.square, layout.top)),
+            )
+    };
+
+    for row in 0..lens::ROWS {
+        for column in (row % 2..lens::COLUMNS).step_by(2) {
+            let square = Rect::from_min_max(at(column, row), at(column + 1, row + 1));
+            painter.rect_filled(square, 0.0, Color32::BLACK);
         }
     }
+
+    let size = single(layout.square * 0.35);
+    painter.text(
+        pos2(
+            window.center().x,
+            window.min.y + single(layout.caption) + size,
+        ),
+        Align2::CENTER_TOP,
+        caption,
+        theme::semibold(size),
+        Color32::from_gray(40),
+    );
 }
 
 /// Maps a normalised screen area to whole pixels of the window.
@@ -220,6 +290,18 @@ mod tests {
             let left = place(window, Grid::DEFAULT.area(cell));
             let right = place(window, Grid::DEFAULT.area(cell + 1));
             assert!((left.right() - right.left()).abs() < f32::EPSILON);
+        }
+    }
+
+    /// Stripes light exactly the requested share of an ultrawide.
+    #[test]
+    fn stripes_cover_their_share() {
+        for step in 0..=STEPS {
+            let lit: f64 = stripes(5120.0, step).map(|area| area.width).sum();
+            assert!(
+                (lit - f64::from(step) / f64::from(STEPS)).abs() < 1e-12,
+                "{step}"
+            );
         }
     }
 }

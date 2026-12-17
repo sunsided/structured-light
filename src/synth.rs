@@ -4,6 +4,8 @@
 //! the way a webcam does: lens distortion, response curve, limited video range, noise and 8-bit
 //! quantisation.
 
+pub mod board;
+
 use crate::{
     capture::{Info, Set},
     geometry::{Intrinsics, Pose, Screen, Vec3},
@@ -204,9 +206,10 @@ pub fn visible(scene: Scene, camera: &Intrinsics) -> Vec<Option<Hit>> {
 /// Reflected light per pixel under one pattern, in arbitrary linear units.
 fn shade(hits: &[Option<Hit>], lights: &Lights, pattern: Pattern) -> Vec<f64> {
     let cells = match pattern {
-        Pattern::Black => 0..0,
         Pattern::White => 0..lights.len(),
         Pattern::Cell(cell) => cell..cell + 1,
+        // Calibration patterns are not simulated; they light nothing, like black.
+        _ => 0..0,
     };
 
     hits.iter()
