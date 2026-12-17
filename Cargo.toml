@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "3D reconstruction with an ultrawide monitor as a programmable light and a webcam as the sensor"
+keywords = ["photometric-stereo", "structured-light", "3d-reconstruction", "webcam", "egui"]
+categories = ["computer-vision", "science"]
 publish = false
 
 [dependencies]
